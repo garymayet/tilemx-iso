@@ -1,0 +1,40 @@
+---
+componentName: tilemx-sway
+
+# Required by Calamares ≥ 3.3 for QML slideshows to load with full
+# anchor/positioning support — TileOS uses the same.
+slideshowAPI: 2
+
+welcomeStyleCalamares: true
+welcomeExpandingLogo: true
+
+windowExpanding: normal
+windowSize: "890px,600px"
+windowPlacement: center
+
+strings:
+    productName:         TileMX
+    shortProductName:    TileMX
+    version:             "1.0"
+    shortVersion:        "1.0"
+    versionedName:       TileMX 1.0 "axolotl"
+    shortVersionedName:  TileMX 1.0
+    bootloaderEntryName: TileMX
+    productUrl:          https://tilemx.org/
+    supportUrl:          https://tilemx.org/support/
+    releaseNotesUrl:     https://tilemx.org/releases/
+
+images:
+    productLogo:         "logo.png"
+    productIcon:         "icon.png"
+    productWelcome:      "logo.png"
+
+slideshow: "show.qml"
+
+# TileMX axolotl palette: deep purple-grey sidebar, axolotl-pink accent,
+# soft yellow for primary text, sky-blue for hints.
+style:
+    sidebarBackground:    "#37474F"
+    sidebarText:          "#FFF8E1"
+    sidebarTextSelect:    "#C2185B"
+    sidebarTextHighlight: "#CE93D8"

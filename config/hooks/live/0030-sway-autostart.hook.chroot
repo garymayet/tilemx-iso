@@ -1,0 +1,27 @@
+#!/bin/sh
+# TileMX session bootstrap — switch from raw getty autologin to greetd+tuigreet.
+#
+# Why greetd:
+#   - Live ISO: initial_session block in /etc/greetd/config.toml autologs
+#     the live `tilemx` user straight into Sway (no prompt for the demo).
+#   - Installed system: Calamares' upstream `displaymanager` module
+#     rewrites /etc/greetd/config.toml without initial_session, so
+#     tuigreet asks for the actual user/password Calamares created.
+#   - No more getty@tty1 autologin override that breaks the installed
+#     system by trying to log in as the live `tilemx` user (which doesn't
+#     exist on the target).
+set -e
+
+echo "P: Configuring greetd + tuigreet..."
+
+chmod +x /usr/bin/start-sway
+
+# Tear down any stale getty autologin override that older builds may have
+# left on disk, so it can't shadow greetd on tty1.
+rm -f /etc/systemd/system/getty@tty1.service.d/autologin.conf
+rmdir --ignore-fail-on-non-empty /etc/systemd/system/getty@tty1.service.d 2>/dev/null || true
+
+# Enable greetd; it'll claim VT 7 per /etc/greetd/config.toml.
+systemctl enable greetd.service 2>/dev/null || true
+
+echo "greetd configured (VT 7); start-sway in /usr/bin/."

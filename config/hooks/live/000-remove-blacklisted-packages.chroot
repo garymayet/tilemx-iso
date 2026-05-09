@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+echo "P: Begin executing remove-blacklisted-packages chroot hook..."
+
+# Purge GNOME/KDE cruft pulled by recommends
+apt-get autoremove --purge -f -q -y \
+	gnome-shell \
+	gnome-settings-daemon \
+	gnome-session-bin \
+	gnome-online-accounts \
+	gnome-control-center \
+	gnome-remote-desktop \
+	gnome-software-plugin-snap \
+	gdm3 \
+	lxqt-qtplugin \
+	lxqt-notificationd \
+	mutter \
+	nm-connection-editor \
+	systemsettings
+
+# ImageMagick can pull many arch-specific libs; purge all of them
+apt-get purge -f -q -y 'imagemagick-*' imagemagick 2>/dev/null || true
+apt-get autoremove --purge -f -q -y 2>/dev/null || true

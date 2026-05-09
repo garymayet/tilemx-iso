@@ -1,0 +1,33 @@
+#!/bin/sh
+set -e
+
+echo "P: Masking upstream calamares.desktop in favor of tilemx-install.desktop..."
+
+# Hide the upstream calamares.desktop so only Install TileMX shows up in fuzzel/menus.
+# We don't delete the package file (apt would put it back on update) — drop a NoDisplay override.
+mkdir -p /usr/share/applications
+
+cat > /usr/share/applications/calamares.desktop.dpkg-divert <<'EOF'
+[Desktop Entry]
+Hidden=true
+NoDisplay=true
+EOF
+
+# Override path takes precedence in xdg-desktop-menu spec.
+if [ -f /usr/share/applications/calamares.desktop ]; then
+    # XDG spec lookup uses the same filename but per-user / system overrides win.
+    # Easiest reliable mask: use NoDisplay merge by dpkg-divert + replacement.
+    dpkg-divert --add --rename --divert /usr/share/applications/calamares.desktop.upstream \
+        /usr/share/applications/calamares.desktop 2>/dev/null || true
+
+    cat > /usr/share/applications/calamares.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Calamares (system)
+NoDisplay=true
+Hidden=true
+Exec=/bin/true
+EOF
+fi
+
+echo "Calamares upstream desktop masked"

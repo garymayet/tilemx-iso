@@ -1,0 +1,7 @@
+---
+type:       "job"
+name:       "bootloader-config"
+interface:  "process"
+chroot:     false
+command:    "/usr/sbin/bootloader-config"
+timeout:    600

@@ -1,0 +1,171 @@
+# Base
+# 'init' meta-package pulls systemd-sysv which provides /sbin/{reboot,poweroff,shutdown,halt}.
+# Without it only `systemctl reboot` works — legacy commands missing.
+init
+live-boot
+live-config
+live-config-systemd
+systemd-resolved
+systemd-timesyncd
+sudo
+ca-certificates
+locales
+console-setup
+keyboard-configuration
+console-data
+cryptsetup
+cryptsetup-initramfs
+keyutils
+plymouth
+plymouth-themes
+
+# Firmware (non-free-firmware enabled in auto/config)
+firmware-linux
+firmware-linux-nonfree
+firmware-iwlwifi
+firmware-realtek
+firmware-atheros
+firmware-misc-nonfree
+firmware-intel-sound
+bluez-firmware
+
+# Bootloader — full grub-efi-amd64 (not -bin) so Calamares bootloader-config doesn't
+# need network to apt-install it. grub-pc-bin coexists for legacy BIOS install paths.
+# grub-efi is a meta-package that calamares-settings-debian's bootloader-config script
+# may try to install — pre-installing avoids the apt fetch.
+grub-pc-bin
+grub-efi
+grub-efi-amd64
+grub-efi-amd64-signed
+grub2-common
+shim-signed
+efibootmgr
+os-prober
+
+# Networking — live ISO uses NM with iwd backend; Calamares purges NM on install
+network-manager
+network-manager-gnome
+iwd
+wpasupplicant
+modemmanager
+usb-modeswitch
+mobile-broadband-provider-info
+rfkill
+
+# Sway / Wayland session
+sway
+swaybg
+swaylock
+swayidle
+foot
+waybar
+# greetd + tuigreet: minimalist TUI login manager. Live ISO uses
+# initial_session (autologin tilemx); after install Calamares' upstream
+# `displaymanager` module rewrites /etc/greetd/config.toml to remove
+# initial_session, so the installed system gets a real login prompt.
+greetd
+tuigreet
+fuzzel
+wlsunset
+wl-clipboard
+wl-mirror
+grim
+slurp
+swappy
+wf-recorder
+brightnessctl
+playerctl
+pipewire
+pipewire-pulse
+pipewire-audio
+wireplumber
+pulsemixer
+xdg-desktop-portal
+xdg-desktop-portal-wlr
+xwayland
+polkitd
+mate-polkit
+
+# Sway utilities (matching TileOS feature set)
+dunst
+cliphist
+rofi
+nwg-bar
+nwg-look
+nwg-displays
+# nwg-drawer (the categorized grid launcher TileOS uses) is NOT in Debian
+# Trixie. wofi gives us a Wayland-native drun-style launcher with icons
+# + search that fills the same role.
+wofi
+autotiling
+calcurse
+kanshi
+azote
+btop
+bibata-cursor-theme
+
+# System tools
+bluez
+# blueman: GTK Bluetooth manager (TileOS uses bluetuith TUI but it's not
+# in Debian Trixie). nm-applet in the tray + blueman-applet handle the
+# common "connect to wifi/BT from waybar" flow that GNOME/KDE migrants
+# expect.
+blueman
+tlp
+udisks2
+fastfetch
+spice-vdagent
+
+# Audio/video
+ffmpeg
+gstreamer1.0-plugins-base
+gstreamer1.0-plugins-good
+
+# Fonts
+fonts-noto
+fonts-noto-color-emoji
+fonts-font-awesome
+# Material Design Icons (Pictogrammers DX) — modern Google-style icon set
+# (~7k glyphs). Lets waybar/CSS reach beyond Font Awesome for a more
+# current look without pulling in Nerd Fonts (which aren't packaged in
+# Debian and would need to be fetched out-of-band).
+fonts-material-design-icons-iconfont
+fonts-dejavu
+
+# GTK theming
+gnome-themes-extra
+adwaita-icon-theme
+
+# Applications
+firefox-esr
+pavucontrol
+pcmanfm-qt
+engrampa
+imv
+
+# Utilities
+bash-completion
+nano
+vim-tiny
+curl
+wget
+git
+pciutils
+usbutils
+htop
+file
+upower
+
+# Installer
+calamares
+calamares-settings-debian
+# Calamares' displaymanager Python module does `import toml` to rewrite
+# /etc/greetd/config.toml — without python3-toml the module raises an
+# exception and the whole install fails on a "Bad main script file" error.
+python3-toml
+qml-module-qtquick2
+qml-module-qtquick-controls
+qml-module-qtquick-controls2
+qml-module-qtgraphicaleffects
+qml-module-qtquick-window2
+qml-module-qtquick-layouts

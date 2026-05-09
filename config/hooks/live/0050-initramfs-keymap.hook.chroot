@@ -1,0 +1,57 @@
+#!/bin/sh
+set -e
+
+echo "P: Injecting la-latam1 keymap into initramfs..."
+
+apt-get install -y console-setup initramfs-tools cryptsetup-initramfs 2>/dev/null || true
+
+# Drop-in: keep package-default initramfs.conf, just toggle KEYMAP=y
+mkdir -p /etc/initramfs-tools/conf.d
+cat > /etc/initramfs-tools/conf.d/keymap <<'KMAP'
+KEYMAP=y
+KMAP
+
+cat > /etc/default/console-setup <<'CONSOLE'
+ACTIVE_CONSOLES="/dev/tty[1-6]"
+CHARMAP="UTF-8"
+CODESET="Lat15"
+FONTFACE="Fixed"
+FONTSIZE="8x16"
+VIDEOMODE=
+LOADKEYS_MAP=la-latam1
+CONSOLE
+
+# Force-regenerate the cached console-setup keymap so the initramfs hook can copy it
+if command -v setupcon >/dev/null 2>&1; then
+    setupcon --force --save 2>/dev/null || true
+fi
+
+mkdir -p /etc/initramfs-tools/hooks
+cat > /etc/initramfs-tools/hooks/la-latam1-keymap <<'HOOK'
+#!/bin/sh
+set -e
+
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in
+    prereqs) prereqs; exit 0 ;;
+esac
+
+. /usr/share/initramfs-tools/hook-functions
+
+for kmap in /etc/console-setup/cached_*.kmap.gz; do
+    [ -f "$kmap" ] || continue
+    copy_file keymap "$kmap"
+done
+
+force_load console-setup 2>/dev/null || true
+
+if [ -f /etc/vconsole.conf ]; then
+    cp -p /etc/vconsole.conf "${DESTDIR}/etc/"
+fi
+HOOK
+chmod +x /etc/initramfs-tools/hooks/la-latam1-keymap
+
+update-initramfs -u -k all 2>/dev/null || true
+
+echo "Initramfs keymap configured: la-latam1"

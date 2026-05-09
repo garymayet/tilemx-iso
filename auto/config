@@ -1,0 +1,124 @@
+#!/bin/bash
+
+set -euo pipefail
+
+readonly CONFIG_FILE="options"
+
+die() {
+    echo "E: $*" >&2
+    exit 1
+}
+
+section_header() {
+    echo -e "\n#----------------------#"
+    echo "# $1 #"
+    echo "#----------------------#\n"
+}
+
+load_config() {
+    if [[ ! -f "$CONFIG_FILE" ]]; then
+        die "Configuration file '$CONFIG_FILE' not found"
+    fi
+
+    . "./$CONFIG_FILE"
+
+    local required_vars=("ARCH" "BASEVERSION" "BASECODENAME" "CODENAME"
+                         "NAME" "VERSION" "CHANNEL")
+    for var in "${required_vars[@]}"; do
+        if [[ -z "${!var:-}" ]]; then
+            die "Required variable '$var' is not set in $CONFIG_FILE"
+        fi
+    done
+}
+
+configure_lb() {
+    section_header "LIVE-BUILD CONFIGURATION"
+
+    lb config noauto \
+        --architectures "$ARCH" \
+        --mode debian \
+        --distribution "$BASECODENAME" \
+        --parent-distribution "$BASECODENAME" \
+        --archive-areas "main contrib non-free non-free-firmware" \
+        --parent-archive-areas "main contrib non-free non-free-firmware" \
+        --linux-packages linux-image linux-headers \
+        --bootappend-live "boot=live username=tilemx hostname=tilemx quiet splash" \
+        --mirror-bootstrap "$MIRROR_URL" \
+        --parent-mirror-bootstrap "$MIRROR_URL" \
+        --mirror-chroot-security "$MIRROR_SECURITY" \
+        --parent-mirror-chroot-security "$MIRROR_SECURITY" \
+        --apt-source-archives false \
+        --parent-mirror-binary "$MIRROR_URL" \
+        --keyring-packages "debian-keyring" \
+        --apt-options "--yes --option Acquire::Retries=5 --option Acquire::http::Timeout=100" \
+        --cache-packages true \
+        --checksums md5 \
+        --uefi-secure-boot enable \
+        --binary-images iso-hybrid \
+        --iso-application "$NAME" \
+        --iso-volume "$NAME" \
+        --firmware-binary true \
+        --firmware-chroot false \
+        --zsync false \
+        --security true \
+        --updates true \
+        --debootstrap-options="--extractor=ar --include=ca-certificates,systemd-resolved,dbus-broker --exclude=dnsmasq-base,resolvconf" \
+        "${@}"
+}
+
+update_archive_files() {
+    section_header "UPDATE ARCHIVE FILES"
+
+    if [[ -d "config/archives" ]]; then
+        local archive_files=("config/archives"/*.list*)
+        if [[ ${#archive_files[@]} -gt 0 ]] && [[ -e "${archive_files[0]}" ]]; then
+            sed -i "s/@CHANNEL/$CHANNEL/g" config/archives/*.list* 2>/dev/null || true
+            sed -i "s/@BASECODENAME/$BASECODENAME/g" config/archives/*.list* 2>/dev/null || true
+            sed -i "s/@CODENAME/$CODENAME/g" config/archives/*.list* 2>/dev/null || true
+            echo "Updated archive files with CHANNEL=$CHANNEL, CODENAME=$CODENAME and BASECODENAME=$BASECODENAME"
+        fi
+    fi
+}
+
+update_disk_info() {
+    section_header "UPDATE DISK INFORMATION"
+
+    local date
+    date="$(date +%Y%m%d)"
+    local disk_info_file="config/includes.binary/.disk/info"
+
+    if [[ -f "$disk_info_file" ]]; then
+        sed -i "s/@CHANNEL/$CHANNEL/" "$disk_info_file"
+        sed -i "s/@CODENAME/$CODENAME/" "$disk_info_file"
+        sed -i "s/@ARCH/$ARCH/" "$disk_info_file"
+        sed -i "s/@DISTRO_NAME/$NAME/" "$disk_info_file"
+        sed -i "s/@VERSION/$VERSION/" "$disk_info_file"
+        sed -i "s/@DATE/$date/" "$disk_info_file"
+
+        echo "Updated disk information file: $disk_info_file"
+    else
+        echo "Warning: Disk info file not found: $disk_info_file"
+    fi
+}
+
+main() {
+    load_config
+
+    section_header "BUILD CONFIGURATION"
+    echo "Architecture: $ARCH"
+    echo "Base version: $BASEVERSION"
+    echo "Base codename: $BASECODENAME"
+    echo "Codename: $CODENAME"
+    echo "Name: $NAME"
+    echo "Version: $VERSION"
+    echo "Channel: $CHANNEL"
+
+    configure_lb "$@"
+    update_archive_files
+    update_disk_info
+
+    section_header "CONFIGURATION COMPLETE"
+    echo "Live-build configuration successfully applied"
+}
+
+main "$@"

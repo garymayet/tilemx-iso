@@ -1,0 +1,27 @@
+# TileMX ISO builder — build artifacts
+builds/
+*.iso
+*.md5.txt
+*.sha256.txt
+
+# live-build working directory
+tmp/
+cache/
+
+# Build logs
+*.log
+
+# Claude / AI tooling
+CLAUDE.md
+.claude/
+.claude.json
+
+# Editor / OS files
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/

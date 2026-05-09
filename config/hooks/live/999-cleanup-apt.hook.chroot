@@ -1,0 +1,8 @@
+#!/bin/sh
+set -e
+
+echo "P: Cleaning APT cache..."
+
+rm -f /var/lib/apt/lists/*_Packages
+rm -f /var/lib/apt/lists/*_Sources
+rm -f /var/lib/apt/lists/*_Translation-*

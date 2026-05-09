@@ -1,0 +1,49 @@
+#!/bin/bash
+# Install JetBrainsMono Nerd Font.
+#
+# Nerd Fonts are NOT packaged in Debian. We fetch the JetBrainsMono variant
+# from upstream releases at build time and install only the TTF files we
+# actually use for waybar/foot, keeping the ISO from ballooning.
+#
+# Why JetBrainsMono Nerd Font specifically:
+#   - Bundles Font Awesome + Material Design Icons + Devicons + Octicons
+#     + Codicons + Powerline glyphs in one font, so waybar/CSS can use any
+#     icon set without juggling multiple `font-family` fallbacks.
+#   - JetBrainsMono is a high-quality programming font with strong Unicode
+#     coverage — pairs well with foot in the terminal.
+#
+# References:
+#   https://github.com/ryanoasis/nerd-fonts
+set -euxo pipefail
+
+NF_VERSION="3.4.0"
+TARBALL="JetBrainsMono.tar.xz"
+URL="https://github.com/ryanoasis/nerd-fonts/releases/download/v${NF_VERSION}/${TARBALL}"
+
+DEST=/usr/share/fonts/truetype/JetBrainsMonoNerdFont
+mkdir -p "$DEST"
+
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+
+cd "$WORK"
+# live-build chroot already has curl available via the bootstrap deps.
+curl -sSL --retry 3 -o "$TARBALL" "$URL"
+
+# Extract only the four core variants we ship — the full archive contains
+# 80+ TTFs (Italic, ExtraLight, Thin, etc.) totalling ~200 MB. We only
+# need the ones waybar/foot actually render with.
+mkdir -p extracted
+tar -xJf "$TARBALL" -C extracted \
+    "JetBrainsMonoNerdFont-Regular.ttf" \
+    "JetBrainsMonoNerdFont-Bold.ttf" \
+    "JetBrainsMonoNerdFont-Italic.ttf" \
+    "JetBrainsMonoNerdFont-BoldItalic.ttf" \
+    "JetBrainsMonoNerdFontMono-Regular.ttf" \
+    "JetBrainsMonoNerdFontMono-Bold.ttf"
+
+install -m 0644 extracted/JetBrainsMonoNerdFont*.ttf "$DEST/"
+
+fc-cache -f "$DEST" || true
+
+echo "Installed JetBrainsMono Nerd Font v${NF_VERSION} → $DEST"

@@ -1,0 +1,22 @@
+#!/bin/sh
+# Pre-set /etc/default/grub on the live filesystem so the value survives
+# unpackfs into the target. Calamares' grubcfg module runs with
+# `overwrite: false` (we don't want to nuke the Debian defaults), which
+# means it only ADDS keys that don't exist — it won't replace
+# GRUB_CMDLINE_LINUX_DEFAULT="quiet splash" with our "quiet". Doing it
+# here means the target inherits our value and Calamares leaves it alone.
+#
+# Why drop `splash`:
+#   plymouth runs early in the initramfs and proxies the cryptsetup
+#   password prompt through its splash UI. On TileMX that path silently
+#   corrupts the keystrokes from the latam keymap (manual luksOpen in
+#   the busybox shell works with the same password). Without splash,
+#   plymouth doesn't take over and cryptsetup reads from the raw TTY.
+set -e
+
+if [ -f /etc/default/grub ]; then
+    sed -i 's|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT="quiet"|' /etc/default/grub
+    grep -q '^GRUB_ENABLE_CRYPTODISK' /etc/default/grub \
+        || echo 'GRUB_ENABLE_CRYPTODISK=y' >> /etc/default/grub
+    echo "GRUB defaults pre-set: cmdline=quiet, GRUB_ENABLE_CRYPTODISK=y"
+fi

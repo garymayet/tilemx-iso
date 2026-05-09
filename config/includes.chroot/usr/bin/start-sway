@@ -1,0 +1,58 @@
+#!/usr/bin/env sh
+# TileMX start-sway — invoked by greetd as the session command.
+# Sets the env vars Wayland desktops expect, applies VM/Nvidia tweaks,
+# loads /etc/environment.d and ~/.config/environment.d, then execs sway
+# under ssh-agent and pipes output to the journal.
+#
+# Adapted from TileOS' start-sway.
+
+export XDG_CURRENT_DESKTOP=sway
+export XDG_SESSION_DESKTOP=sway
+export XDG_SESSION_TYPE=wayland
+
+case "$(systemd-detect-virt 2>/dev/null)" in
+    qemu)
+        export WLR_RENDERER=pixman
+        export WLR_NO_HARDWARE_CURSORS=1
+        ;;
+    kvm|oracle|microsoft)
+        export WLR_NO_HARDWARE_CURSORS=1
+        ;;
+esac
+
+if [ -d /sys/module/nvidia ]; then
+    export WLR_NO_HARDWARE_CURSORS=1
+    export GBM_BACKEND=nvidia-drm
+    export __GLX_VENDOR_LIBRARY_NAME=nvidia
+    export LIBVA_DRIVER_NAME=nvidia
+fi
+
+if [ -d /etc/environment.d ]; then
+    set -o allexport
+    for f in /etc/environment.d/*.conf; do
+        [ -f "$f" ] && . "$f"
+    done
+    set +o allexport
+fi
+
+if [ -d "${XDG_CONFIG_HOME:-$HOME/.config}/environment.d" ]; then
+    set -o allexport
+    for f in "${XDG_CONFIG_HOME:-$HOME/.config}/environment.d"/*.conf; do
+        [ -f "$f" ] && . "$f"
+    done
+    set +o allexport
+fi
+
+run_sway() {
+    if command -v ssh-agent >/dev/null 2>&1; then
+        exec systemd-cat -- /usr/bin/ssh-agent /usr/bin/sway "$@"
+    else
+        exec systemd-cat -- /usr/bin/sway "$@"
+    fi
+}
+
+if [ -d /sys/module/nvidia ] && [ ! -d /sys/module/amdgpu ] && [ ! -d /sys/module/i915 ]; then
+    run_sway --unsupported-gpu "$@"
+else
+    run_sway "$@"
+fi

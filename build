@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+readonly BASE_DIR="$PWD"
+readonly TMP_DIR="$BASE_DIR/tmp"
+readonly BUILDS_DIR="$BASE_DIR/builds"
+readonly CONFIG_FILE="options"
+
+DESKTOP=""
+CHANNEL=""
+RELEASE=""
+export DESKTOP CHANNEL
+
+die() {
+    echo "E: $*" >&2
+    exit 1
+}
+
+show_help() {
+    cat << EOF
+Usage: $0 [OPTIONS]
+
+Options:
+  --desktop <desktop_name>  Desktop variant (sway)
+  --release <variant>       Release variant (stable, beta, testing)
+  --help                    Show this message
+EOF
+    exit 0
+}
+
+validate_desktop() {
+    case "$1" in
+        sway) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+validate_release() {
+    case "$1" in
+        stable|beta|testing) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+set_channel() {
+    case "$RELEASE" in
+        stable) CHANNEL="stable" ;;
+        beta)   CHANNEL="stable" ;;
+        testing) CHANNEL="testing" ;;
+    esac
+}
+
+section_header() {
+    echo -e "\n#------------------#"
+    echo "# $1 #"
+    echo "#------------------#\n"
+}
+
+check_deps() {
+    section_header "INSTALL DEPENDENCIES"
+
+    apt update -y || die "Failed to update package lists"
+    apt install -y --no-install-recommends \
+        lsb-release binutils patch zstd xz-utils live-build debian-keyring \
+        || die "Failed to install build dependencies"
+}
+
+cleanup() {
+    section_header "CLEANUP"
+    lb clean 2>/dev/null || true
+    rm -rf "$TMP_DIR"
+}
+
+build() {
+    section_header "START BUILD"
+
+    mkdir -p "$TMP_DIR/$ARCH"
+    cd "$TMP_DIR/$ARCH" || die "Failed to enter build directory"
+
+    rm -rf config auto
+    cp -vr "$BASE_DIR"/auto . || die "Failed to copy auto configs"
+    cp -vr "$BASE_DIR"/config . || die "Failed to copy configs"
+    cp -vf "$BASE_DIR/$CONFIG_FILE" options || die "Failed to copy options file"
+
+    # Symlink chosen package lists
+    ln -sf "package-lists.$PACKAGE_LISTS_SUFFIX" "config/package-lists"
+
+    # Persistent apt + bootstrap cache.
+    # If /cache exists (host mounts $HOME/.cache/tilemx-apt there via podman),
+    # symlink the per-build cache subdirs to it so .deb downloads survive
+    # across `rm -rf tmp/`. First run is full speed; later runs reuse debs.
+    # Only the package caches are persisted — `cache/stages/` is intentionally
+    # NOT symlinked, so each invocation still re-runs every build stage.
+    if [ -d /cache ]; then
+        local cache_root="/cache/$BASECODENAME-$ARCH"
+        mkdir -p "$cache_root/packages.bootstrap" "$cache_root/packages.chroot"
+        mkdir -p cache
+        ln -sfT "$cache_root/packages.bootstrap" cache/packages.bootstrap
+        ln -sfT "$cache_root/packages.chroot"    cache/packages.chroot
+        echo "I: Using persistent package cache at $cache_root"
+    fi
+
+    # Configure build
+    lb config || die "lb config failed"
+
+    # Start build
+    lb build || die "lb build failed"
+}
+
+make_iso() {
+    section_header "MOVE OUTPUT TO BUILDS DIR"
+
+    local timestamp
+    timestamp="$(date +%Y%m%d%H%M)"
+    local output_dir="$BUILDS_DIR/$ARCH"
+    mkdir -p "$output_dir"
+
+    local fname
+    case "$RELEASE" in
+        testing)
+            fname="tilemx-$DESKTOP-$VERSION-$RELEASE-$timestamp-$OUTPUT_SUFFIX-$ARCH"
+            ;;
+        beta)
+            fname="tilemx-$DESKTOP-$VERSION-$RELEASE-$OUTPUT_SUFFIX-$ARCH"
+            ;;
+        stable)
+            fname="tilemx-$DESKTOP-$VERSION-$OUTPUT_SUFFIX-$ARCH"
+            ;;
+    esac
+
+    local iso_source="$TMP_DIR/$ARCH/live-image-$ARCH.hybrid.iso"
+    local iso_target="$output_dir/${fname}.iso"
+
+    [[ -f "$iso_source" ]] || die "ISO file not found: $iso_source"
+
+    mv "$iso_source" "$iso_target"
+    md5sum "$iso_target" > "$output_dir/${fname}.md5.txt"
+    sha256sum "$iso_target" > "$output_dir/${fname}.sha256.txt"
+
+    echo "-> ISO created: $iso_target"
+}
+
+main() {
+    while [[ $# -gt 0 ]]; do
+        case $1 in
+            --desktop)
+                [[ -n "${2:-}" ]] || die "--desktop requires an argument"
+                DESKTOP="$2"
+                shift 2
+                ;;
+            --release)
+                [[ -n "${2:-}" ]] || die "--release requires an argument"
+                RELEASE="$2"
+                shift 2
+                ;;
+            --help)
+                show_help
+                ;;
+            *)
+                die "Unknown option: $1"
+                ;;
+        esac
+    done
+
+    [[ -n "$DESKTOP" ]] || die "--desktop is required"
+    [[ -n "$RELEASE" ]] || die "--release is required"
+
+    validate_desktop "$DESKTOP" || die "Invalid value for --desktop: $DESKTOP (must be sway)"
+    validate_release "$RELEASE" || die "Invalid value for --release: $RELEASE (must be stable, beta, or testing)"
+
+    [[ "$(id -u)" == 0 ]] || die "This script requires root permissions"
+
+    [[ -f "$BASE_DIR/$CONFIG_FILE" ]] || die "Config file not found: $CONFIG_FILE"
+    source "$BASE_DIR/$CONFIG_FILE"
+
+    set_channel
+
+    [[ -n "${ARCH:-}" ]] || die "ARCH is not set in $CONFIG_FILE"
+    [[ -n "${PACKAGE_LISTS_SUFFIX:-}" ]] || die "PACKAGE_LISTS_SUFFIX is not set in $CONFIG_FILE"
+    [[ -n "${OUTPUT_SUFFIX:-}" ]] || die "OUTPUT_SUFFIX is not set in $CONFIG_FILE"
+    [[ -n "${VERSION:-}" ]] || die "VERSION is not set in $CONFIG_FILE"
+
+    rm -rf "$BUILDS_DIR"
+    check_deps
+    cleanup
+    build
+    make_iso
+    cleanup
+
+    section_header "BUILD SUCCESSFUL"
+}
+
+main "$@"

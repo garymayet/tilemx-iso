@@ -1,0 +1,16 @@
+#!/bin/sh
+set -e
+
+echo "P: Configuring live ISO network (NM + iwd backend)..."
+
+mkdir -p /etc/NetworkManager/conf.d
+cat > /etc/NetworkManager/conf.d/iwd-backend.conf <<'NM'
+[device]
+wifi.backend=iwd
+NM
+
+# iwd must be running before NM can use it as backend
+systemctl enable iwd 2>/dev/null || true
+systemctl enable NetworkManager 2>/dev/null || true
+
+echo "Live ISO network: NM with iwd backend"

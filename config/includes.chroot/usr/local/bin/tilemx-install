@@ -1,0 +1,14 @@
+#!/bin/sh
+# TileMX installer launcher — sets the right env so Calamares (Qt6) runs under sway/Wayland.
+# Without this, sudo strips XDG_RUNTIME_DIR/WAYLAND_DISPLAY and Qt falls back to a non-existent X11 :0 display.
+set -e
+
+: "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
+: "${WAYLAND_DISPLAY:=wayland-1}"
+
+exec sudo -E env \
+    QT_QPA_PLATFORM=wayland \
+    XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
+    WAYLAND_DISPLAY="$WAYLAND_DISPLAY" \
+    QT_WAYLAND_DISABLE_WINDOWDECORATION=1 \
+    /usr/bin/calamares "$@"

@@ -1,0 +1,72 @@
+#!/bin/bash
+set -e
+
+CHROOT=$(mount | grep proc | grep calamares | awk '{print $3}' | sed -e "s#/proc##g")
+[ -z "$CHROOT" ] && CHROOT="/"
+
+echo "TileMX: Installing iwd + systemd-networkd on target..."
+
+DEBIAN_FRONTEND=noninteractive chroot "$CHROOT" apt-get update -qq
+DEBIAN_FRONTEND=noninteractive chroot "$CHROOT" apt-get install -y -qq iwd
+
+chroot "$CHROOT" bash -c 'cat > /etc/iwd/main.conf <<IWD
+[General]
+EnableNetworkConfiguration=true
+NameResolvingService=systemd
+
+[Network]
+EnableIPv6=true
+IWD'
+
+# systemd-networkd .network files: without these the wireless interface authenticates
+# (iwd) but never gets DHCP, so no IP, no internet.
+mkdir -p "$CHROOT/etc/systemd/network"
+
+cat > "$CHROOT/etc/systemd/network/20-ethernet.network" <<'NET'
+[Match]
+Type=ether
+
+[Network]
+DHCP=yes
+IPv6AcceptRA=yes
+NET
+
+cat > "$CHROOT/etc/systemd/network/25-wlan.network" <<'NET'
+[Match]
+Type=wlan
+
+[Network]
+DHCP=yes
+IPv6AcceptRA=yes
+IgnoreCarrierLoss=3s
+NET
+
+chroot "$CHROOT" systemctl enable iwd systemd-networkd systemd-resolved
+
+DEBIAN_FRONTEND=noninteractive chroot "$CHROOT" apt-get purge -y --autoremove \
+    network-manager network-manager-gnome nm-connection-editor 2>/dev/null || true
+
+chroot "$CHROOT" ln -sf /run/systemd/resolve/stub-resolv.conf /etc/resolv.conf 2>/dev/null || true
+
+if [ -d "$CHROOT/etc/NetworkManager/system-connections/" ]; then
+    for nmconf in "$CHROOT"/etc/NetworkManager/system-connections/*.nmconnection; do
+        [ -f "$nmconf" ] || continue
+        ssid=$(grep -m1 '^ssid=' "$nmconf" | cut -d= -f2)
+        psk=$(grep -m1 '^psk=' "$nmconf" | cut -d= -f2)
+        if [ -n "$ssid" ] && [ -n "$psk" ]; then
+            mkdir -p "$CHROOT/var/lib/iwd"
+            cat > "$CHROOT/var/lib/iwd/${ssid}.psk" <<IWDPSK
+[Security]
+PreSharedKey=$psk
+Passphrase=$psk
+IWDPSK
+            chroot "$CHROOT" chmod 600 "/var/lib/iwd/${ssid}.psk" 2>/dev/null || true
+            echo "  Converted NM profile '$ssid' -> iwd"
+        fi
+    done
+    rm -rf "$CHROOT/etc/NetworkManager/system-connections/" 2>/dev/null || true
+fi
+
+rm -rf "$CHROOT/etc/NetworkManager" 2>/dev/null || true
+
+echo "TileMX: Network transition complete"

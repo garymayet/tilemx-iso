@@ -1,0 +1,86 @@
+#!/bin/bash
+# bootloader-config — runs OUTSIDE the target chroot (chroot: false in module.desc).
+# Locates the chroot, configures GRUB + LUKS, and runs an initial update-grub
+# so /boot/grub/grub.cfg exists before the bootloader module runs grub-install.
+# Pattern: matches TileOS upstream bootloader-config.
+set -eu
+
+CHROOT=$(mount | grep proc | grep calamares | awk '{print $3}' | sed -e "s#/proc##g")
+[ -z "$CHROOT" ] && { echo "ERROR: could not find calamares chroot in /proc/mounts"; exit 1; }
+echo "bootloader-config: target chroot = $CHROOT"
+
+LOG="$CHROOT/var/log/bootloader-config.log"
+mkdir -p "$(dirname "$LOG")"
+# Log everything to both Calamares' stdout and the target log file.
+# We run on the host (chroot:false) so /dev/fd is available.
+exec > >(tee -a "$LOG") 2>&1
+
+echo "=== bootloader-config $(date -Iseconds) ==="
+
+# --- Device detection ---
+ROOT_DEV=$(mount | grep " on $CHROOT " | awk '{print $1}' || true)
+EFI_DEV=$(mount | grep " on $CHROOT/boot/efi " | awk '{print $1}' || true)
+echo "ROOT_DEV=$ROOT_DEV"
+echo "EFI_DEV=$EFI_DEV"
+
+# --- LUKS detection and initramfs permissions ---
+if echo "$ROOT_DEV" | grep -qE "^/dev/mapper/(luks-|crypt)"; then
+    echo "LUKS encrypted root detected: $ROOT_DEV"
+
+    # Secure initramfs permissions (matching TileOS)
+    mkdir -p "$CHROOT/etc/initramfs-tools/conf.d"
+    echo "UMASK=0077" > "$CHROOT/etc/initramfs-tools/conf.d/initramfs-permissions"
+    echo "  -> UMASK=0077 set for initramfs"
+fi
+
+# --- Ensure GRUB_ENABLE_CRYPTODISK=y in target /etc/default/grub ---
+mkdir -p "$CHROOT/etc/default"
+if [ ! -f "$CHROOT/etc/default/grub" ]; then
+    touch "$CHROOT/etc/default/grub"
+fi
+if grep -q '^#*GRUB_ENABLE_CRYPTODISK' "$CHROOT/etc/default/grub" 2>/dev/null; then
+    sed -i 's/^#*GRUB_ENABLE_CRYPTODISK=.*/GRUB_ENABLE_CRYPTODISK=y/' "$CHROOT/etc/default/grub"
+else
+    echo "GRUB_ENABLE_CRYPTODISK=y" >> "$CHROOT/etc/default/grub"
+fi
+echo "GRUB_ENABLE_CRYPTODISK=$(grep '^GRUB_ENABLE_CRYPTODISK' "$CHROOT/etc/default/grub" || echo 'MISSING')"
+
+# --- Re-enable os-prober ---
+if [ -f "$CHROOT/etc/default/grub" ]; then
+    if grep -q '^#*GRUB_DISABLE_OS_PROBER' "$CHROOT/etc/default/grub" 2>/dev/null; then
+        sed -i 's/^#*GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER=false/' "$CHROOT/etc/default/grub"
+    fi
+fi
+
+# --- Run update-grub inside the target chroot ---
+# This generates the initial /boot/grub/grub.cfg (matching TileOS behaviour).
+# The bootloader module will run grub-install + grub-mkconfig again later,
+# but this ensures grub.cfg exists even if the bootloader module has issues.
+echo ""
+echo "=== Running update-grub inside target chroot ==="
+set +e
+chroot "$CHROOT" /usr/sbin/update-grub 2>&1
+RC=$?
+set -e
+if [ "$RC" -eq 0 ]; then
+    echo "update-grub succeeded (exit 0)"
+else
+    echo "update-grub exited $RC (non-fatal — bootloader module will retry)"
+fi
+
+# --- Verify grub.cfg was created ---
+echo ""
+echo "=== Verification ==="
+if [ -f "$CHROOT/boot/grub/grub.cfg" ]; then
+    GRUBCFG_SIZE=$(stat -c%s "$CHROOT/boot/grub/grub.cfg" 2>/dev/null || echo 0)
+    echo "OK: /boot/grub/grub.cfg exists ($GRUBCFG_SIZE bytes)"
+    if [ "$GRUBCFG_SIZE" -lt 100 ] 2>/dev/null; then
+        echo "WARNING: grub.cfg is suspiciously small (< 100 bytes)"
+    fi
+else
+    echo "ERROR: /boot/grub/grub.cfg was NOT created!"
+    echo "GRUB rescue on reboot is expected without this file."
+fi
+
+echo ""
+echo "=== bootloader-config done $(date -Iseconds) ==="

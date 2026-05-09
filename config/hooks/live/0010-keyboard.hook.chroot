@@ -1,0 +1,25 @@
+#!/bin/sh
+set -e
+
+echo "P: Setting up Latin American keyboard layout..."
+
+cat > /etc/vconsole.conf <<'VCONF'
+KEYMAP=la-latam1
+VCONF
+
+cat > /etc/default/keyboard <<'KEYB'
+XKBMODEL="pc105"
+XKBLAYOUT="latam"
+XKBVARIANT=""
+XKBOPTIONS=""
+BACKSPACE="guess"
+KEYB
+
+if command -v loadkeys >/dev/null 2>&1; then
+    loadkeys la-latam1 2>/dev/null || true
+fi
+if command -v setupcon >/dev/null 2>&1; then
+    setupcon --force --save 2>/dev/null || true
+fi
+
+echo "Keyboard layout set to la-latam1"

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Wrapper so plain "sudo calamares" works from foot under sway/Wayland.
+# tilemx-install is the canonical launcher; this is a drop-in.
+exec /usr/local/bin/tilemx-install "$@"

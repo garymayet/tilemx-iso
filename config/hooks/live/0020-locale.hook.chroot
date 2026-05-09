@@ -1,0 +1,18 @@
+#!/bin/sh
+set -e
+
+echo "P: Configuring system locale..."
+
+sed -i '/^#.*en_US.UTF-8/s/^#//' /etc/locale.gen
+sed -i '/^#.*es_MX.UTF-8/s/^#//' /etc/locale.gen
+locale-gen
+
+cat > /etc/default/locale <<'LOCALE'
+LANG=en_US.UTF-8
+LC_ALL=en_US.UTF-8
+LANGUAGE=en_US:en
+LOCALE
+
+update-locale LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 2>/dev/null || true
+
+echo "Locale set to en_US.UTF-8"

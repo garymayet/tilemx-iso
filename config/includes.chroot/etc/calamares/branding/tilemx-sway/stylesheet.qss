@@ -1,0 +1,22 @@
+/* TileMX Calamares stylesheet — axolotl palette.
+ * Mirrors TileOS' QPushButton::flat treatment so flat buttons in the
+ * installer pick up the sidebar text color cleanly instead of falling
+ * back to the system theme.
+ */
+
+#mainApp {
+}
+
+QPushButton::flat {
+    background-color: transparent;
+    border: none;
+    color: #FFF8E1;
+}
+
+QPushButton::flat:hover {
+    color: #CE93D8;
+}
+
+QPushButton::flat:pressed {
+    color: #C2185B;
+}

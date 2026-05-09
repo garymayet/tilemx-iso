@@ -1,0 +1,7 @@
+---
+type:       "job"
+name:       "tilemx-networking"
+interface:  "process"
+chroot:     false
+command:    "/usr/sbin/tilemx-networking-setup"
+timeout:    120

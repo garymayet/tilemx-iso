@@ -1,0 +1,57 @@
+title-text: ""
+desktop-image: "background.png"
+desktop-color: "#37474F"
+title-color: "#FFF8E1"
+title-font: "DejaVu Sans Bold 17"
+message-font: "Unifont Regular 17"
+
+terminal-left: "0"
+terminal-top: "0"
+terminal-width: "100%"
+terminal-height: "100%"
+terminal-border: "0"
+
++ image {
+	left = 50%-180
+	top = 50%-160
+	file = "logo.png"
+}
+
++ label {
+	top = 100%-50
+	left = 0
+	width = 100%
+	height = 20
+	text = ""
+	align = "center"
+	color = "#FFF8E1"
+	font = "DejaVu Sans Bold 14"
+}
+
++ boot_menu {
+	left = 50%-120
+	width = 500
+	top = 50%+170
+	height = 300
+
+	item_font = "DejaVu Sans Bold 14"
+	item_color = "#81D4FA"
+	selected_item_font = "DejaVu Sans Bold 14"
+	selected_item_color = "#FFF8E1"
+
+	item_height = 26
+	item_padding = 0
+	item_icon_space = 0
+	item_spacing = 1
+	scrollbar = false
+}
+
++ label {
+	top = 65%
+	left = 35%
+	width = 30%
+	align = "center"
+	id = "__timeout__"
+	text = "Iniciando en %d segundos"
+	color = "#FFF8E1"
+}

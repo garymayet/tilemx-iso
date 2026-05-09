@@ -1,0 +1,72 @@
+#!/bin/sh
+set -e
+
+echo "P: Applying GRUB post-install hardening..."
+
+mkdir -p /etc/systemd/system /usr/sbin /etc/tilemx
+
+cat > /etc/systemd/system/grub-repair.service <<'GRUBFIX'
+[Unit]
+Description=GRUB Bootloader Repair (TileMX first-boot)
+ConditionPathExists=!/etc/tilemx/grub-repaired
+DefaultDependencies=no
+After=local-fs.target
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/tilemx-grub-repair
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target
+GRUBFIX
+
+cat > /usr/sbin/tilemx-grub-repair <<'GRUBSCRIPT'
+#!/bin/bash
+set -e
+
+BOOT_DEV=""
+if mountpoint -q /boot 2>/dev/null; then
+    BOOT_DEV=$(findmnt -n -o SOURCE /boot | sed 's/[0-9]*$//')
+else
+    BOOT_DEV=$(findmnt -n -o SOURCE / | sed 's/[0-9]*$//')
+fi
+[ -z "$BOOT_DEV" ] && BOOT_DEV="/dev/sda"
+BOOT_DEV="${BOOT_DEV%%[0-9]}"
+
+echo "GRUB repair: target device = $BOOT_DEV"
+
+if [ -d /sys/firmware/efi ]; then
+    echo "Detected UEFI system"
+    grub-install --target=x86_64-efi --efi-directory=/boot/efi \
+        --bootloader-id=TileMX --recheck --no-nvram 2>/dev/null || \
+    grub-install --target=x86_64-efi --efi-directory=/boot/efi \
+        --bootloader-id=TileMX --recheck
+    efibootmgr --create --disk "$BOOT_DEV" --part 1 \
+        --loader /EFI/TileMX/grubx64.efi --label "TileMX" 2>/dev/null || true
+else
+    echo "Detected BIOS system"
+    ROOT_PART=$(findmnt -n -o SOURCE /)
+    DISK=$(echo "$ROOT_PART" | sed 's/[0-9]*$//')
+    [ "$DISK" = "$ROOT_PART" ] && DISK=$(echo "$ROOT_PART" | sed 's/p[0-9]*$//')
+    grub-install --target=i386-pc --recheck "$DISK"
+fi
+
+if grep -q "GRUB_DISABLE_OS_PROBER" /etc/default/grub; then
+    sed -i 's/^GRUB_DISABLE_OS_PROBER=.*/GRUB_DISABLE_OS_PROBER=false/' /etc/default/grub
+fi
+update-grub
+
+mkdir -p /etc/tilemx
+date > /etc/tilemx/grub-repaired
+echo "GRUB repair completed successfully"
+GRUBSCRIPT
+chmod +x /usr/sbin/tilemx-grub-repair
+
+mkdir -p /etc/systemd/system/multi-user.target.wants
+ln -sf /etc/systemd/system/grub-repair.service \
+    /etc/systemd/system/multi-user.target.wants/grub-repair.service 2>/dev/null || true
+
+echo "GRUB repair service installed"
