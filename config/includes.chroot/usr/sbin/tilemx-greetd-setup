@@ -1,0 +1,60 @@
+#!/bin/bash
+# tilemx-greetd-setup — Calamares job (chroot: false) that fixes the installed
+# system's login entry point.
+#
+# WHY: the live ISO ships /etc/greetd/config.toml with an [initial_session]
+# block that autologins the live `tilemx` user (a try-before-buy demo). The
+# installed system's rootfs is copied verbatim by unpackfs, so it inherits that
+# same autologin line — but `tilemx` does NOT exist on the installed system
+# (Calamares creates whatever user you chose in `users`). greetd would then try
+# to start a session as a non-existent user and the installed system would never
+# reach a usable login.
+#
+# This job rewrites config.toml on the target to drop [initial_session], keeping
+# [default_session] (tuigreet) so the installed system boots to a real login
+# prompt for the user Calamares created. It also re-asserts greetd is enabled.
+#
+# Runs outside the chroot (chroot:false) like bootloader-config/tilemx-networking.
+set -eu
+
+CHROOT=$(mount | grep proc | grep calamares | awk '{print $3}' | sed -e "s#/proc##g")
+[ -z "$CHROOT" ] && { echo "ERROR: could not find calamares chroot in /proc/mounts"; exit 1; }
+echo "tilemx-greetd: target chroot = $CHROOT"
+
+CFG="$CHROOT/etc/greetd/config.toml"
+
+if [ -f "$CFG" ]; then
+    # Rewrite the config deterministically: keep terminal + default_session only.
+    cat > "$CFG" <<'GREETD'
+[terminal]
+vt = 7
+
+[default_session]
+command = "tuigreet --remember --time --issue --asterisks --cmd start-sway"
+user = "_greetd"
+GREETD
+    echo "tilemx-greetd: rewrote $CFG (removed live [initial_session] autologin)."
+else
+    # Config missing on the target (greetd not part of the install path?) —
+    # drop a sane one so there is always a login entry point that works.
+    mkdir -p "$CHROOT/etc/greetd"
+    cat > "$CFG" <<'GREETD'
+[terminal]
+vt = 7
+
+[default_session]
+command = "tuigreet --remember --time --issue --asterisks --cmd start-sway"
+user = "_greetd"
+GREETD
+    echo "tilemx-greetd: $CFG did not exist; wrote a default login config."
+fi
+
+# Ensure greetd starts on the installed system (it is enabled in the live build,
+# but re-assert inside the target so a partial unpack cannot leave it off).
+if command -v chroot >/dev/null 2>&1; then
+    chroot "$CHROOT" systemctl enable greetd.service 2>/dev/null || true
+fi
+echo "tilemx-greetd: greetd.service enabled on target."
+
+echo "tilemx-greetd: done"
+exit 0

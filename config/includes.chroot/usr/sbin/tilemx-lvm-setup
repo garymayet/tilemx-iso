@@ -1,0 +1,107 @@
+#!/bin/bash
+# ============================================================================
+# tilemx-lvm-setup — Calamares job (chroot: false) that converts Calamares'
+# LUKS-encrypted root into an LVM-on-LUKS layout (root LV + swap LV), so the
+# installer ends up with the classic "LUKS + LVM + encrypted swap" scheme.
+#
+# WHY: Calamares' automated partitioning (erase + enableLuksAutomatedPartitioning)
+# puts the root filesystem directly on the LUKS device, WITHOUT LVM. LVM is only
+# offered in Calamares' manual partitioning UI. This job runs right after the
+# `mount` module (root mounted at the chroot) and BEFORE `unpackfs`, so:
+#   1. The root filesystem is unmounted.
+#   2. Its filesystem is destroyed and replaced by an LVM physical volume on the
+#      LUKS device.
+#   3. A volume group is created with two logical volumes: `root` (100% remaining)
+#      and `swap` (sized for hibernate = RAM + 1 GiB headroom).
+#   4. The root LV is mounted back at the chroot (unpackfs copies the live system
+#      into it), EFI is re-mounted, and /proc /sys /dev binds are re-established.
+#   5. /etc/crypttab + /etc/fstab for the target are written here (the standard
+#      Calamares `fstab` module is REMOVED from the sequence in settings.conf,
+#      since it would overwrite these with the non-LVM devices).
+#
+# The luksbootkeyfile / initramfscfg modules (calamares-settings-debian) still
+# install the LUKS keyfile into the initramfs, so the container opens at boot
+# and LVM (lvm2 + vgscan) brings up the LVs. The tilemx-hibernate job then sets
+# resume=/dev/mapper/vgtilemx-swap for hibernate to the encrypted swap.
+#
+# NOTE: this runs on the HOST (outside the chroot) with the chroot detected via
+# /proc/mounts, same pattern as bootloader-config / tilemx-networking.
+# ============================================================================
+set -eu
+
+CHROOT=$(mount | grep proc | grep calamares | awk '{print $3}' | sed -e "s#/proc##g")
+[ -z "$CHROOT" ] && { echo "ERROR: could not find calamares chroot in /proc/mounts"; exit 1; }
+echo "tilemx-lvm: target chroot = $CHROOT"
+
+# --- 1. Identify the root device mounted at the chroot ------------------------
+ROOT_DEV=$(mount | grep " on $CHROOT " | awk '{print $1}')
+[ -z "$ROOT_DEV" ] && { echo "ERROR: no root filesystem mounted at $CHROOT"; exit 1; }
+echo "tilemx-lvm: root device = $ROOT_DEV"
+
+# Only act when the root is a LUKS container (encryption enabled). If the user
+# installed without LUKS, leave the plain root alone.
+case "$ROOT_DEV" in
+    /dev/mapper/*) echo "tilemx-lvm: LUKS container detected -> building LVM on top." ;;
+    *) echo "tilemx-lvm: root is not LUKS ($ROOT_DEV); LVM skipped."; exit 0 ;;
+esac
+
+# --- 2. Unmount the chroot (root fs + its binds) so we can reformat -----------
+umount -R "$CHROOT" 2>/dev/null || true
+
+# --- 3. LVM on top of the LUKS container --------------------------------------
+VG="vgtilemx"
+pvcreate -ff -y "$ROOT_DEV"
+vgcreate "$VG" "$ROOT_DEV"
+
+# Swap sized for hibernate: RAM + 1 GiB headroom (LVM size in MiB).
+MEM_MB=$(awk '/MemTotal/ {printf "%d", $2/1024}' /proc/meminfo)
+SWAP_MB=$(( MEM_MB + 1024 ))
+lvcreate -L "${SWAP_MB}M" -n swap "$VG"
+lvcreate -l 100%FREE -n root "$VG"
+
+mkfs.ext4 -F -L root "/dev/$VG/root"
+mkswap -L swap "/dev/$VG/swap"
+echo "tilemx-lvm: LVM ready -> /dev/$VG/root (ext4) + /dev/$VG/swap (swap)"
+
+# --- 4. Mount the root LV back + EFI + re-establish chroot binds --------------
+mkdir -p "$CHROOT"
+mount "/dev/$VG/root" "$CHROOT"
+
+# EFI system partition (find its device before it gets lost; the mount module
+# mounted it at $CHROOT/boot/efi).
+ESP_DEV=$(mount | grep " on $CHROOT/boot/efi " | awk '{print $1}' || true)
+if [ -n "${ESP_DEV:-}" ]; then
+    mkdir -p "$CHROOT/boot/efi"
+    mount "$ESP_DEV" "$CHROOT/boot/efi"
+    echo "tilemx-lvm: re-mounted ESP $ESP_DEV at /boot/efi"
+fi
+
+# Re-establish the proc/sys/dev/run binds the mount module had created, so the
+# later bootloader-config / initramfs modules can chroot successfully.
+mkdir -p "$CHROOT/proc" "$CHROOT/sys" "$CHROOT/dev" "$CHROOT/run"
+mount -t proc proc "$CHROOT/proc" 2>/dev/null || true
+mount -t sysfs sys "$CHROOT/sys" 2>/dev/null || true
+mount --bind /dev "$CHROOT/dev" 2>/dev/null || true
+mount -t tmpfs tmpfs "$CHROOT/run" 2>/dev/null || true
+
+# --- 5. Write crypttab + fstab for the target ---------------------------------
+mkdir -p "$CHROOT/etc"
+LUKS_UUID=$(blkid -s UUID -o value "$ROOT_DEV" || true)
+
+cat > "$CHROOT/etc/crypttab" <<CRYPTTAB
+# LUKS container (root); opened by the keyfile that luksbootkeyfile installs.
+$(basename "$ROOT_DEV") UUID=$LUKS_UUID /crypto_keyfile.bin luks,keyscript=/bin/cat
+CRYPTTAB
+
+cat > "$CHROOT/etc/fstab" <<FSTAB
+# LVM-on-LUKS layout (written by tilemx-lvm)
+/dev/$VG/root / ext4 defaults,noatime 0 1
+/dev/$VG/swap none swap sw 0 0
+FSTAB
+if [ -n "${ESP_DEV:-}" ]; then
+    echo "$ESP_DEV /boot/efi vfat defaults 0 1" >> "$CHROOT/etc/fstab"
+fi
+
+echo "tilemx-lvm: /etc/crypttab + /etc/fstab written (root LV + swap LV)."
+echo "tilemx-lvm: done."
+exit 0

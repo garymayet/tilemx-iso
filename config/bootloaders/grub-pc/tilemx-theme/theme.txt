@@ -1,9 +1,17 @@
+# TileMX GRUB theme.
+#
+# Fonts use "Unifont Regular NN" because that is the font loaded by
+# config.cfg (unicode.pf2). DejaVu pf2 fonts are NOT shipped by live-build/grub,
+# so the previous theme silently produced no styled menu. The theme only needs
+# background.png (generated from branding/tilemx.svg at build time) — there is
+# deliberately no separate logo image, since the artwork is already the full
+# background.
 title-text: ""
 desktop-image: "background.png"
 desktop-color: "#37474F"
 title-color: "#FFF8E1"
-title-font: "DejaVu Sans Bold 17"
-message-font: "Unifont Regular 17"
+title-font: "Unifont Regular 17"
+message-font: "Unifont Regular 16"
 
 terminal-left: "0"
 terminal-top: "0"
@@ -11,41 +19,38 @@ terminal-width: "100%"
 terminal-height: "100%"
 terminal-border: "0"
 
-+ image {
-	left = 50%-180
-	top = 50%-160
-	file = "logo.png"
-}
-
+# Title / distribution name at the bottom.
 + label {
-	top = 100%-50
+	top = 100%-48
 	left = 0
 	width = 100%
 	height = 20
-	text = ""
+	text = "TileMX GNU/Linux — Trixie"
 	align = "center"
 	color = "#FFF8E1"
-	font = "DejaVu Sans Bold 14"
+	font = "Unifont Regular 16"
 }
 
+# Boot menu
 + boot_menu {
-	left = 50%-120
-	width = 500
-	top = 50%+170
-	height = 300
+	left = 50%-160
+	width = 320
+	top = 50%+150
+	height = 280
 
-	item_font = "DejaVu Sans Bold 14"
+	item_font = "Unifont Regular 16"
 	item_color = "#81D4FA"
-	selected_item_font = "DejaVu Sans Bold 14"
+	selected_item_font = "Unifont Regular 16"
 	selected_item_color = "#FFF8E1"
 
-	item_height = 26
-	item_padding = 0
+	item_height = 30
+	item_padding = 6
 	item_icon_space = 0
-	item_spacing = 1
+	item_spacing = 4
 	scrollbar = false
 }
 
+# Countdown label
 + label {
 	top = 65%
 	left = 35%
@@ -54,4 +59,5 @@ terminal-border: "0"
 	id = "__timeout__"
 	text = "Iniciando en %d segundos"
 	color = "#FFF8E1"
+	font = "Unifont Regular 16"
 }

@@ -7,13 +7,54 @@ a custom axolotl-themed desktop, and Latin American keyboard/locale defaults.
 
 ## Quick start
 
-Requires `podman` or `docker` (rootless). Builds a bootable hybrid ISO.
+Builds a bootable hybrid ISO. `live-build` needs **real root** (debootstrap,
+chroot, mounts), so build it either natively as root or — recommended — inside a
+**rootful podman** container so your host stays clean:
+
+```bash
+sudo ./scripts/build-with-podman.sh            # sway / stable
+```
+
+Or natively if you build on the host as root:
 
 ```bash
 ./build --desktop sway --release stable
 ```
 
 The ISO lands in `builds/amd64/`.
+
+### Fast boot-test loop (debugging the boot)
+
+Building the full ISO takes a while (debootstrap + ~138 packages + squashfs).
+While you're debugging the **boot** (GRUB → kernel → initramfs → live-boot →
+greetd → Sway), iterate on a tiny profile that builds in minutes:
+
+```bash
+sudo ./build --desktop sway --release stable --profile minimal
+```
+
+`--profile minimal` uses `config/package-lists.minimal/` (no Calamares, no
+firefox, no huge fonts) so the rootfs/squashfs are much smaller and the ISO
+builds fast and boots quickly. Once it boots, build the real profile:
+
+```bash
+sudo ./build --desktop sway --release stable
+```
+
+Both ISO names differ (`tilemx-sway-1.0-minimal-amd64.iso` vs `.desktop-…`),
+so you can keep both. Add `--profile minimal` to `scripts/build-with-podman.sh`
+or `scripts/debug-build.sh` the same way (they forward all args to `./build`).
+
+### Test the boot (QEMU)
+
+```bash
+sudo apt install -y qemu-system-x86 ovmf
+./scripts/test-boot-qemu.sh builds/amd64/tilemx-sway-1.0-desktop-amd64.iso both
+```
+
+It boots the ISO as UEFI (OVMF) and BIOS (SeaBIOS) so you can confirm the GRUB
+menu and that the live Sway session starts. Install it from the live session
+with **Install TileMX** (Calamares).
 
 ## What's inside
 
@@ -23,9 +64,13 @@ The ISO lands in `builds/amd64/`.
 - **greetd + tuigreet** — console-based login manager
 - **fuzzel / wofi** — Wayland-native app launchers
 - **pipewire** — audio/video routing
-- **firefox-esr** — web browser
+- **firefox-esr** — web browser (+ Tor Browser, Zen Browser, LibreWolf via post-install)
 - **NetworkManager + iwd** — modern WiFi stack
 - **LUKS full-disk encryption** support in the installer
+- **First-boot post-install** (`tilemx-post-install`) — on the installed system's
+  first boot (not the live demo) it adds Flathub + LibreWolf, Zen Browser,
+  ProtonVPN, Mullvad VPN and a DeepSeek Harness desktop app. Runs exactly once,
+  non-fatal on network errors, and is skipped on the live ISO.
 
 ## Directory structure
 

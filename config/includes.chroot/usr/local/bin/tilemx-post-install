@@ -1,0 +1,302 @@
+#!/bin/bash
+# ============================================================================
+# TileMX first-boot post-install
+# ----------------------------------------------------------------------------
+# Automates the "software adicional" layer from "Sistema base y Sway.pdf" §6:
+#   Flatpak + Flathub, LibreWolf, Tor Browser, Zen Browser,
+#   ProtonVPN, Mullvad VPN, and DeepSeek Harness as a desktop PWA.
+#
+# Run as a systemd oneshot (tilemx-post-install.service) on the INSTALLED
+# system's first boot, after the network is up. Idempotent — guarded by
+# /etc/tilemx/post-install.done so it runs exactly once.
+#
+# Live-ISO safety: the same unit is enabled in the build (hook
+# 1010-enable-post-install.chroot) for every boot of the live medium, but the
+# guard below detects `boot=live` / /run/live/medium and exits immediately so
+# the demo session is never touched.
+#
+# Every network/optional step is wrapped in run() with a timeout and is
+# non-fatal: if a repo is unreachable or a download fails, we log a warning
+# and continue with the rest, so the reboot is never blocked.
+# ============================================================================
+set -uo pipefail
+
+LOGFILE=/var/log/tilemx-post-install.log
+DONE=/etc/tilemx/post-install.done
+
+log() { echo "[post-install] $(date '+%F %T') $*" | tee -a "$LOGFILE"; }
+warn() { echo "[post-install][WARN] $(date '+%F %T') $*" | tee -a "$LOGFILE" >&2; }
+
+# -- Live-ISO guard: never touch the try-before-buy demo session. ------------
+if [ -d /run/live/medium ] || grep -q "boot=live" /proc/cmdline 2>/dev/null; then
+    log "Live ISO detected (boot=live | /run/live/medium). Skipping post-install."
+    exit 0
+fi
+
+# -- Guard: only run once on the installed system. ----------------------------
+if [ -f "$DONE" ]; then
+    log "Already completed (flag $DONE present). Exiting."
+    exit 0
+fi
+
+mkdir -p /etc/tilemx
+
+# Run a command to completion, bounded by a generous timeout; never abort the
+# rest of the script because of one failed (possibly network) step.
+run() {
+    if ! timeout 1800 "$@"; then
+        warn "Command failed (timeout/exit): $*"
+        return 1
+    fi
+    return 0
+}
+
+export DEBIAN_FRONTEND=noninteractive
+export PATH="$PATH:/usr/sbin:/sbin"
+
+log "=== tilemx-post-install start ==="
+
+# -- 0. Base tooling needed by everything below -------------------------------
+run apt-get update -qq
+run apt-get install -y -qq \
+    ca-certificates curl wget gpg lsb-release xz-utils \
+    xauth xvfb || warn "Base tooling partially failed (continuing)"
+
+# -- 1. Flatpak + Flathub + LibreWolf -----------------------------------------
+if command -v flatpak >/dev/null 2>&1; then
+    log "Configuring Flathub + installing LibreWolf (system-wide Flatpak)..."
+    # Root => system installs land in /var/lib/flatpak, visible to all users
+    # (NOT --user, which would only work for root here at first boot).
+    run flatpak remote-add --if-not-exists flathub \
+        https://flathub.org/repo/flathub.flatpakrepo
+    run flatpak install -y --noninteractive flathub io.gitlab.librewolf-community
+    # Extra apps (all on Flathub)
+    run flatpak install -y --noninteractive flathub com.bitwarden.desktop
+    run flatpak install -y --noninteractive flathub org.localsend.localsend_app
+    run flatpak install -y --noninteractive flathub com.rustdesk.RustDesk
+    run flatpak install -y --noninteractive flathub net.mullvad.mullvadbrowser
+else
+    warn "flatpak binary missing; skipping Flathub/LibreWolf."
+fi
+
+# -- 2. Tor Browser launcher (package ships with the ISO; just ensure) --------
+run apt-get install -y -qq torbrowser-launcher || true
+
+# -- 3. Zen Browser (manual download of the official tarball) -----------------
+if [ ! -x /opt/zen/zen ]; then
+    log "Installing Zen Browser..."
+    ZEN_VER=$(curl -fsSL "https://api.github.com/repos/zen-browser/desktop/releases/latest" \
+        | grep -oE '"tag_name": *"[^"]+"' | head -1 | cut -d'"' -f4)
+    log "Zen release: ${ZEN_VER:-latest}"
+    ZEN_URL="https://github.com/zen-browser/desktop/releases/latest/download/zen.linux-x86_64.tar.xz"
+    WORK=$(mktemp -d)
+    if timeout 900 wget -qO- "$ZEN_URL" | tar -xJ -C "$WORK" --strip-components=1; then
+        mkdir -p /opt/zen
+        cp -a "$WORK"/. /opt/zen/
+        ln -sf /opt/zen/zen /usr/local/bin/zen
+        [ -f /opt/zen/zen ] && chmod +x /opt/zen/zen
+        cat > /usr/share/applications/zen.desktop <<'EOF'
+[Desktop Entry]
+Name=Zen Browser
+GenericName=Web Browser
+Comment=Focus and privacy-driven Firefox
+Exec=/opt/zen/zen %u
+Icon=/opt/zen/browser/chrome/icons/default/default128.png
+Terminal=false
+Type=Application
+Categories=Network;WebBrowser;
+StartupWMClass=Zenity
+EOF
+        log "Zen Browser installed to /opt/zen (+ /usr/local/bin/zen)."
+    else
+        warn "Zen Browser download/extract failed (skipped)."
+    fi
+    rm -rf "$WORK"
+else
+    log "Zen Browser already present (/opt/zen/zen)."
+fi
+
+# -- 4. ProtonVPN (official Proton repo) --------------------------------------
+log "Adding ProtonVPN repository..."
+if curl -fsSL https://repo.protonvpn.com/debian/public_key.asc \
+        | gpg --dearmor -o /usr/share/keyrings/protonvpn.gpg 2>/dev/null; then
+    printf '%s\n' "deb [arch=amd64 signed-by=/usr/share/keyrings/protonvpn.gpg] https://repo.protonvpn.com/debian stable main" \
+        > /etc/apt/sources.list.d/protonvpn.list
+    run apt-get update -qq
+else
+    warn "ProtonVPN repo setup failed (skipped)."
+fi
+# CLI preferred (works headless); fall back to the GUI package on failure.
+run apt-get install -y -qq protonvpn-cli \
+    || run apt-get install -y -qq protonvpn \
+    || warn "ProtonVPN install failed."
+
+# -- 5. Mullvad VPN (official Mullvad repo) -----------------------------------
+log "Adding Mullvad repository..."
+CODENAME=$(lsb_release -cs 2>/dev/null || echo stable)
+if curl -fsSLo /usr/share/keyrings/mullvad-keyring.asc \
+        https://repository.mullvad.net/deb/mullvad-keyring.asc 2>/dev/null; then
+    printf '%s\n' "deb [signed-by=/usr/share/keyrings/mullvad-keyring.asc] https://repository.mullvad.net/deb/stable $CODENAME main" \
+        > /etc/apt/sources.list.d/mullvad.list
+    run apt-get update -qq
+else
+    warn "Mullvad repo setup failed (skipped)."
+fi
+run apt-get install -y -qq mullvad-vpn || warn "Mullvad install failed."
+
+# -- 6. DeepSeek Harness as a desktop PWA -------------------------------------
+log "Installing DeepSeek Harness PWA (nativefier)..."
+if ! command -v node >/dev/null 2>&1; then
+    run apt-get install -y -qq nodejs npm || warn "node/npm install failed."
+fi
+if command -v npm >/dev/null 2>&1; then
+    run npm install -g --silent nativefier || warn "nativefier install failed."
+    # nativefier needs a display to build. Run it under a virtual X server,
+    # and drop a Chromium/Firefox app-mode .desktop as a fallback so the
+    # launcher always works even if the Electron build fails.
+    if command -v xvfb-run >/dev/null 2>&1 && command -v nativefier >/dev/null 2>&1; then
+        if xvfb-run -a nativefier \
+            "https://chat.deepseek.com" \
+            --name "DeepSeek Harness" \
+            --platform linux --arch x64 \
+            --dest /opt --single-instance 2>/dev/null; then
+            log "DeepSeek Harness built via nativefier to /opt."
+        else
+            warn "nativefier build failed; using Chromium app-mode fallback."
+        fi
+    else
+        warn "nativefier/xvfb unavailable; using Chromium app-mode fallback."
+    fi
+fi
+# Fallback: a plain Chromium/Firefox app-mode launcher that opens the PWA URL.
+APPMODE_BIN=""
+for b in chromium chromium-browser firefox firefox-esr; do
+    command -v "$b" >/dev/null 2>&1 && { APPMODE_BIN="$(command -v "$b")"; break; }
+done
+if [ -n "$APPMODE_BIN" ]; then
+    # Prefer a dedicated desktop entry pointing at DeepSeek chat.
+    mkdir -p /usr/share/applications
+    cat > /usr/share/applications/deepseek-harness.desktop <<EOF
+[Desktop Entry]
+Name=DeepSeek Harness
+Comment=Open DeepSeek chat as a lightweight app window
+Exec=$APPMODE_BIN --app=https://chat.deepseek.com %U
+Type=Application
+Categories=Office;Network;
+EOF
+    log "DeepSeek Harness app-mode launcher created (uses $APPMODE_BIN)."
+fi
+
+# -- 6.3. Optional Debian software (installed on first boot, not baked into the ISO)
+# Keeps the ISO/build lean; these install on the installed system's first boot.
+log "Installing optional Debian software (LibreOffice, keepassxc, etc.)..."
+run apt-get install -y -qq keepassxc qalculate-gtk aerc || warn "some optional Debian packages failed."
+# LibreOffice as writer+calc+impress (not the full meta, to keep it lighter).
+run apt-get install -y -qq libreoffice-writer libreoffice-calc libreoffice-impress \
+    || warn "LibreOffice install failed."
+
+# -- 6.5. Extra third-party software (manual .deb / tarball) ------------------
+# These are NOT packaged in Debian; each download/install is best-effort and
+# non-fatal so a single upstream hiccup never blocks the whole first-boot.
+
+# --- Typora (proprietary markdown editor) ---
+if [ ! -x /usr/bin/typora ]; then
+    log "Installing Typora..."
+    TYPORA_DEB=$(curl -fsSL "https://typora.io/linux/" 2>/dev/null \
+        | grep -oE 'typora_[0-9][^"]*?_amd64\.deb' | head -1)
+    if [ -n "$TYPORA_DEB" ]; then
+        WORK=$(mktemp -d)
+        if timeout 600 wget -q -O "$WORK/typora.deb" "https://typora.io/linux/$TYPORA_DEB"; then
+            run dpkg -i "$WORK/typora.deb" || run apt-get install -y -f -qq || true
+        else
+            warn "Typora download failed."
+        fi
+        rm -rf "$WORK"
+    else
+        warn "Could not resolve Typora .deb URL."
+    fi
+else
+    log "Typora already installed."
+fi
+
+# --- Feather Wallet (Monero) ---
+if [ ! -x /opt/feather/feather ]; then
+    log "Installing Feather Wallet..."
+    FEATHER_VER=$(curl -fsSL "https://api.github.com/repos/feather-wallet/feather/releases/latest" \
+        | grep -oE '"tag_name": *"[^"]+"' | head -1 | cut -d'"' -f4)
+    FEATHER_URL="https://github.com/feather-wallet/feather/releases/download/${FEATHER_VER:-v2.6.2}/feather-${FEATHER_VER:-v2.6.2}-linux-x86_64.tar.xz"
+    WORK=$(mktemp -d)
+    if timeout 600 wget -qO- "$FEATHER_URL" | tar -xJ -C "$WORK" --strip-components=1 2>/dev/null; then
+        mkdir -p /opt/feather
+        cp -a "$WORK"/. /opt/feather/
+        ln -sf /opt/feather/feather /usr/local/bin/feather
+        chmod +x /opt/feather/feather 2>/dev/null || true
+        log "Feather Wallet installed to /opt/feather."
+    else
+        warn "Feather Wallet download/install failed (skipped)."
+    fi
+    rm -rf "$WORK"
+else
+    log "Feather already installed."
+fi
+
+# --- Helix editor ---
+if [ ! -x /opt/helix/hx ]; then
+    log "Installing Helix editor..."
+    HX_VER=$(curl -fsSL "https://api.github.com/repos/helix-editor/helix/releases/latest" \
+        | grep -oE '"tag_name": *"[^"]+"' | head -1 | cut -d'"' -f4)
+    HX_URL="https://github.com/helix-editor/helix/releases/download/${HX_VER}/helix-${HX_VER}-x86_64-linux.tar.xz"
+    WORK=$(mktemp -d)
+    if timeout 600 wget -qO- "$HX_URL" | tar -xJ -C "$WORK" --strip-components=1 2>/dev/null; then
+        mkdir -p /opt/helix
+        cp -a "$WORK"/. /opt/helix/
+        ln -sf /opt/helix/hx /usr/local/bin/hx
+        chmod +x /opt/helix/hx 2>/dev/null || true
+        log "Helix installed to /opt/helix (hx)."
+    else
+        warn "Helix download/install failed (skipped)."
+    fi
+    rm -rf "$WORK"
+else
+    log "Helix already installed."
+fi
+
+# --- nwg-wrapper (help overlay, used by sway help-toggle) ---
+if [ ! -x /usr/bin/nwg-wrapper ]; then
+    log "Installing nwg-wrapper..."
+    NWG_DEB=$(curl -fsSL "https://api.github.com/repos/nwg-piotr/nwg-wrapper/releases/latest" \
+        | grep -oE '"browser_download_url": *"[^"]+_amd64\.deb"' | head -1 | cut -d'"' -f4)
+    if [ -n "$NWG_DEB" ]; then
+        WORK=$(mktemp -d)
+        if timeout 600 wget -q -O "$WORK/nwg.deb" "$NWG_DEB"; then
+            run dpkg -i "$WORK/nwg.deb" || run apt-get install -y -f -qq || true
+            log "nwg-wrapper installed."
+        else
+            warn "nwg-wrapper download failed."
+        fi
+        rm -rf "$WORK"
+    else
+        warn "Could not resolve nwg-wrapper .deb URL."
+    fi
+else
+    log "nwg-wrapper already installed."
+fi
+
+# --- AI coding agents (npm) ---
+if command -v npm >/dev/null 2>&1; then
+    log "Installing AI coding agents (opencode + pi-coding-agent)..."
+    run npm install -g --silent opencode-ai || warn "opencode install failed (needs an API key to use)."
+    run npm install -g --silent pi-coding-agent || warn "pi-coding-agent install failed (needs an API key to use)."
+else
+    warn "npm not available; skipping AI agents (opencode/pi)."
+fi
+
+# -- 7. Cleanup and finish ----------------------------------------------------
+run apt-get autoremove -y -qq || true
+run apt-get clean -qq || true
+
+# Mark complete and make the flag durable.
+date > "$DONE"
+
+log "=== tilemx-post-install complete ==="
+exit 0

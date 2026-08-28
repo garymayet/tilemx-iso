@@ -1,0 +1,92 @@
+# === TileMX minimal boot-test profile ===
+# Used with: sudo ./build --desktop sway --release stable --profile minimal
+#
+# Purpose: build a SMALL, bootable ISO fast (~10 min) to validate only the boot
+# chain (GRUB -> kernel -> initramfs -> live-boot -> greetd -> Sway -> login).
+# Iterate on boot errors here; once it boots, build the full `desktop` profile.
+#
+# Deliberately EXCLUDES: calamares/installer, firefox-esr, huge fonts (noto-cjk),
+# the nwg/azote/btop/tlp suite, and other heavy apps. The Sway skel autostarts a
+# few tools that aren't here (nm-applet, blueman-applet, cliphist, calcurse,
+# kanshi, wlsunset, dunst) — those just fail to exec and Sway continues fine,
+# which is exactly what we want for a boot test.
+#
+# The kernel is installed via --linux-packages in auto/config, not here.
+
+# Base
+init
+live-boot
+live-config
+live-config-systemd
+systemd
+# libpam-systemd: without it the user session never gets its XDG_RUNTIME_DIR
+# (pam_systemd), so greetd's initial_session autologin starts sway, it fails to
+# launch, and greetd falls back to the login prompt. Required for the live demo
+# to autologin into Sway (Debian bug #1129070).
+libpam-systemd
+systemd-resolved
+systemd-timesyncd
+sudo
+ca-certificates
+locales
+console-setup
+keyboard-configuration
+console-data
+cryptsetup
+cryptsetup-initramfs
+keyutils
+
+# Minimal firmware (bluetooth/wifi not needed for a basic boot test)
+firmware-linux
+
+# Bootloader (UEFI+BIOS) + live-build build tools (required by the binary stage)
+grub-pc-bin
+grub-efi
+grub-efi-amd64
+grub-efi-amd64-signed
+grub2-common
+shim-signed
+efibootmgr
+os-prober
+xorriso
+isolinux
+mtools
+dosfstools
+squashfs-tools
+librsvg2-bin
+dctrl-tools
+
+# Networking (live)
+network-manager
+iwd
+
+# Sway / Wayland session
+sway
+swaybg
+swaylock
+swayidle
+foot
+waybar
+wofi
+greetd
+tuigreet
+wl-clipboard
+grim
+slurp
+polkitd
+xdg-desktop-portal-wlr
+
+# Fonts (light — the Nerd Font comes from the 0055 hook)
+fonts-dejavu
+
+# Minimal utilities
+bash-completion
+nano
+vim-tiny
+curl
+wget
+git
+htop
+file
+# chroot tooling for the 0055 JetBrainsMono Nerd Font hook (tar -xJf needs xz)
+xz-utils

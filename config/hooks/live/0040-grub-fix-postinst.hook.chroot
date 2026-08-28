@@ -27,6 +27,15 @@ cat > /usr/sbin/tilemx-grub-repair <<'GRUBSCRIPT'
 #!/bin/bash
 set -e
 
+# Live-ISO guard: this service is meant to reinstall GRUB on the INSTALLED
+# system's first boot. On the live demo the root is an overlay filesystem, so
+# grub-install cannot find a real boot device and fails (error: failed to get
+# canonical path of 'overlay'). Skip it entirely on the live medium.
+if [ -d /run/live/medium ] || grep -q "boot=live" /proc/cmdline 2>/dev/null; then
+    echo "TileMX grub-repair: live medium detected; skipping (installed-system only)."
+    exit 0
+fi
+
 BOOT_DEV=""
 if mountpoint -q /boot 2>/dev/null; then
     BOOT_DEV=$(findmnt -n -o SOURCE /boot | sed 's/[0-9]*$//')

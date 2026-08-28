@@ -11,6 +11,9 @@ cache/
 # Build logs
 *.log
 
+# Build diagnostics (debug-build.sh / collect-system-info.sh output)
+build-diag/
+
 # Claude / AI tooling
 CLAUDE.md
 .claude/

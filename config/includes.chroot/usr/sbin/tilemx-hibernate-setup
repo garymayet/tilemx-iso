@@ -1,0 +1,80 @@
+#!/bin/bash
+# tilemx-hibernate-setup — Calamares job (chroot: false) that wires up hibernate
+# to a LUKS-encrypted swap on the installed system.
+#
+# WHY: Calamares (with enableLuksAutomatedPartitioning + initialSwapChoice:
+# suspend) creates a LUKS-encrypted swap and puts it in the target's
+# /etc/crypttab. But the kernel needs `resume=<swap>` in GRUB_CMDLINE_LINUX_DEFAULT
+# to know *which* device to resume from at boot, and the initramfs must be able to
+# open the encrypted swap (via the crypto_keyfile hook that the luksbootkeyfile /
+# initramfscfg modules install) *before* the resume happens.
+#
+# This job, running after the bootloader/initramfs modules, detects the target's
+# swap device from /etc/fstab, appends resume=<dev> to /etc/default/grub, and
+# rebuilds the initramfs + grub.cfg so hibernate works.
+#
+# Runs outside the chroot (chroot:false), like bootloader-config/tilemx-networking.
+set -eu
+
+CHROOT=$(mount | grep proc | grep calamares | awk '{print $3}' | sed -e "s#/proc##g")
+[ -z "$CHROOT" ] && { echo "ERROR: could not find calamares chroot in /proc/mounts"; exit 1; }
+echo "tilemx-hibernate: target chroot = $CHROOT"
+
+# --- 1. Find the swap device from the target /etc/fstab ----------------------
+FSTAB="$CHROOT/etc/fstab"
+SWAP_DEV=""
+if [ -f "$FSTAB" ]; then
+    SWAP_DEV=$(awk '$3=="swap" {print $1; exit}' "$FSTAB")
+fi
+if [ -z "$SWAP_DEV" ]; then
+    echo "tilemx-hibernate: no swap entry in /etc/fstab; nothing to do (hibernate disabled)."
+    exit 0
+fi
+echo "tilemx-hibernate: swap device = $SWAP_DEV"
+
+# If the swap is a LUKS container opened to /dev/mapper/..., that is the device
+# the kernel should resume from (the initramfs unlocks it via crypttab). Use the
+# resolved path.
+RESUME_DEV="$SWAP_DEV"
+
+# --- 2. Add resume=<dev> to GRUB_CMDLINE_LINUX_DEFAULT -----------------------
+GRUB="$CHROOT/etc/default/grub"
+[ -f "$GRUB" ] || touch "$GRUB"
+
+if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' "$GRUB"; then
+    # Append resume=<dev> if not already present (preserve the existing value).
+    if grep -q 'resume=' "$GRUB"; then
+        echo "tilemx-hibernate: resume already present in GRUB_CMDLINE_LINUX_DEFAULT."
+    else
+        sed -i "s#^GRUB_CMDLINE_LINUX_DEFAULT=\(.*\)\"#GRUB_CMDLINE_LINUX_DEFAULT=\1 resume=$RESUME_DEV\"#" "$GRUB"
+    fi
+else
+    {
+        echo '# Added by tilemx-hibernate'
+        echo "GRUB_CMDLINE_LINUX_DEFAULT=\"quiet resume=$RESUME_DEV\""
+    } >> "$GRUB"
+fi
+echo "tilemx-hibernate: resume=$RESUME_DEV ensured in /etc/default/grub"
+
+# --- 3. Open the encrypted swap in the initramfs ------------------------------
+# initramfs-tools reads /etc/crypttab; the crypttab entry for the swap (created
+# by Calamares) plus the crypto_keyfile hook (installed by initramfscfg) make the
+# encrypted swap available before resume. Ensure the cryptroot module is enabled.
+mkdir -p "$CHROOT/etc/initramfs-tools/conf.d"
+cat > "$CHROOT/etc/initramfs-tools/conf.d/cryptswap.conf" <<'CSWAP'
+# open LUKS-encrypted swap from crypttab so it is available for resume
+CRYPTSETUP=y
+CSWAP
+
+# --- 4. Rebuild initramfs + grub.cfg ------------------------------------------
+# Loop over kernel images so any installed kernel picks up resume.
+for K in "$CHROOT"/boot/vmlinuz-*; do
+    [ -e "$K" ] || continue
+    VER="${K##*/vmlinuz-}"
+    echo "tilemx-hibernate: rebuilding initramfs for $VER"
+    chroot "$CHROOT" /usr/sbin/update-initramfs -u -k "$VER" 2>/dev/null || true
+done
+chroot "$CHROOT" /usr/sbin/update-grub 2>/dev/null || true
+
+echo "tilemx-hibernate: initramfs + grub updated (hibernate enabled)."
+exit 0

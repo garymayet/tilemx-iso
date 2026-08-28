@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install JetBrainsMono Nerd Font.
+# Install JetBrainsMono Nerd Font (decorative, build-time only).
 #
 # Nerd Fonts are NOT packaged in Debian. We fetch the JetBrainsMono variant
 # from upstream releases at build time and install only the TTF files we
@@ -12,38 +12,51 @@
 #   - JetBrainsMono is a high-quality programming font with strong Unicode
 #     coverage — pairs well with foot in the terminal.
 #
-# References:
-#   https://github.com/ryanoasis/nerd-fonts
-set -euxo pipefail
+# PROFILE / TOLERANCE:
+#   - Boot-test profiles (e.g. --profile minimal) make the build script create
+#     config/hooks/live/.skip-nerd-font. live-build bind-mounts the build config
+#     into the chroot at /live-build/config (see chroot_hooks), so this hook
+#     checks that path and skips the ~100 MB download entirely on those builds.
+#   - On ANY failure (download / extract / install) we log a warning and still
+#     exit 0: the font is decorative, so the ISO build must NEVER break because
+#     of it. waybar/foot fall back to the system fonts if the Nerd Font is absent.
+#
+# References: https://github.com/ryanoasis/nerd-fonts
+
+if [ -e /live-build/config/hooks/live/.skip-nerd-font ]; then
+    echo "Skipping JetBrainsMono Nerd Font (.skip-nerd-font marker present)."
+    exit 0
+fi
 
 NF_VERSION="3.4.0"
 TARBALL="JetBrainsMono.tar.xz"
 URL="https://github.com/ryanoasis/nerd-fonts/releases/download/v${NF_VERSION}/${TARBALL}"
-
 DEST=/usr/share/fonts/truetype/JetBrainsMonoNerdFont
 mkdir -p "$DEST"
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-cd "$WORK"
-# live-build chroot already has curl available via the bootstrap deps.
-curl -sSL --retry 3 -o "$TARBALL" "$URL"
+install_font() {
+    cd "$WORK" || return 1
+    # Bounded download so a slow/hung fetch can't stall the build indefinitely.
+    curl -fsSL --retry 2 --max-time 600 -o "$TARBALL" "$URL" || return 1
+    mkdir -p extracted
+    tar -xJf "$TARBALL" -C extracted \
+        "JetBrainsMonoNerdFont-Regular.ttf" \
+        "JetBrainsMonoNerdFont-Bold.ttf" \
+        "JetBrainsMonoNerdFont-Italic.ttf" \
+        "JetBrainsMonoNerdFont-BoldItalic.ttf" \
+        "JetBrainsMonoNerdFontMono-Regular.ttf" \
+        "JetBrainsMonoNerdFontMono-Bold.ttf" || return 1
+    install -m 0644 extracted/JetBrainsMonoNerdFont*.ttf "$DEST/" || return 1
+    fc-cache -f "$DEST" 2>/dev/null || true
+    echo "Installed JetBrainsMono Nerd Font v${NF_VERSION} -> $DEST"
+}
 
-# Extract only the four core variants we ship — the full archive contains
-# 80+ TTFs (Italic, ExtraLight, Thin, etc.) totalling ~200 MB. We only
-# need the ones waybar/foot actually render with.
-mkdir -p extracted
-tar -xJf "$TARBALL" -C extracted \
-    "JetBrainsMonoNerdFont-Regular.ttf" \
-    "JetBrainsMonoNerdFont-Bold.ttf" \
-    "JetBrainsMonoNerdFont-Italic.ttf" \
-    "JetBrainsMonoNerdFont-BoldItalic.ttf" \
-    "JetBrainsMonoNerdFontMono-Regular.ttf" \
-    "JetBrainsMonoNerdFontMono-Bold.ttf"
-
-install -m 0644 extracted/JetBrainsMonoNerdFont*.ttf "$DEST/"
-
-fc-cache -f "$DEST" || true
-
-echo "Installed JetBrainsMono Nerd Font v${NF_VERSION} → $DEST"
+if install_font; then
+    exit 0
+else
+    echo "WARNING: JetBrainsMono Nerd Font install failed; continuing without it (waybar/foot fall back to system fonts)." >&2
+    exit 0
+fi

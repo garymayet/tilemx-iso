@@ -9,7 +9,8 @@ readonly CONFIG_FILE="options"
 DESKTOP=""
 CHANNEL=""
 RELEASE=""
-export DESKTOP CHANNEL
+PROFILE=""
+export DESKTOP CHANNEL PROFILE
 
 die() {
     echo "E: $*" >&2
@@ -68,6 +69,14 @@ check_deps() {
 cleanup() {
     section_header "CLEANUP"
     lb clean 2>/dev/null || true
+    # An interrupted build (e.g. the machine powered off mid-mksquashfs) leaves
+    # live-build mounts (proc-live / sysfs-live / devpts-live) on the chroot's
+    # /proc, /sys, /dev/pts. Those are busy and `rm -rf tmp` fails with
+    # "Operation not permitted" — force-unmount them first (lazy, best-effort).
+    umount -R "$TMP_DIR/$ARCH/chroot" 2>/dev/null || true
+    umount -l "$TMP_DIR/$ARCH/chroot/proc" \
+             "$TMP_DIR/$ARCH/chroot/sys" \
+             "$TMP_DIR/$ARCH/chroot/dev/pts" 2>/dev/null || true
     rm -rf "$TMP_DIR"
 }
 
@@ -82,8 +91,24 @@ build() {
     cp -vr "$BASE_DIR"/config . || die "Failed to copy configs"
     cp -vf "$BASE_DIR/$CONFIG_FILE" options || die "Failed to copy options file"
 
-    # Symlink chosen package lists
-    ln -sf "package-lists.$PACKAGE_LISTS_SUFFIX" "config/package-lists"
+    # Select the package list dir for the profile. The default list lives in
+    # config/package-lists/ ; profile-specific lists live in
+    # config/package-lists.<profile>/ (e.g. minimal). For the default profile we
+    # keep the copied config/package-lists; for a real profile we symlink to it.
+    if [[ -d "${BASE_DIR}/config/package-lists.${PACKAGE_LISTS_SUFFIX}" ]] \
+       && [[ "$PACKAGE_LISTS_SUFFIX" != "desktop" ]]; then
+        rm -rf config/package-lists
+        cp -r "${BASE_DIR}/config/package-lists.${PACKAGE_LISTS_SUFFIX}" config/package-lists
+        echo "I: package list profile -> config/package-lists.${PACKAGE_LISTS_SUFFIX}"
+        # Boot-test profiles skip the decorative Nerd Font download (~100 MB)
+        # to speed up iterations; the 0055 hook checks this marker (exposed via
+        # live-build's /live-build/config bind mount).
+        touch config/hooks/live/.skip-nerd-font
+        echo "I: .skip-nerd-font marker set (decorative Nerd Font skipped on this profile)."
+    else
+        # default: config/package-lists (already copied above) holds the desktop list
+        echo "I: package list -> config/package-lists (default)"
+    fi
 
     # Persistent apt + bootstrap cache.
     # If /cache exists (host mounts $HOME/.cache/tilemx-apt there via podman),
@@ -153,6 +178,11 @@ main() {
                 RELEASE="$2"
                 shift 2
                 ;;
+            --profile)
+                [[ -n "${2:-}" ]] || die "--profile requires an argument"
+                PROFILE="$2"
+                shift 2
+                ;;
             --help)
                 show_help
                 ;;
@@ -179,6 +209,14 @@ main() {
     [[ -n "${PACKAGE_LISTS_SUFFIX:-}" ]] || die "PACKAGE_LISTS_SUFFIX is not set in $CONFIG_FILE"
     [[ -n "${OUTPUT_SUFFIX:-}" ]] || die "OUTPUT_SUFFIX is not set in $CONFIG_FILE"
     [[ -n "${VERSION:-}" ]] || die "VERSION is not set in $CONFIG_FILE"
+
+    # --profile <name> selects an alternate package list + ISO suffix without
+    # touching the global options (e.g. --profile minimal for a fast boot test).
+    if [[ -n "$PROFILE" ]]; then
+        PACKAGE_LISTS_SUFFIX="$PROFILE"
+        OUTPUT_SUFFIX="$PROFILE"
+        echo "I: Profile=$PROFILE -> package-lists.$PROFILE, output suffix=$PROFILE"
+    fi
 
     rm -rf "$BUILDS_DIR"
     check_deps

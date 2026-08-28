@@ -1,0 +1,20 @@
+#!/bin/sh
+# Enable the TileMX first-boot post-install unit.
+#
+# This runs in the build chroot, so the enabled state (a
+# multi-user.target.wants symlink) is baked into the live rootfs. When the
+# live ISO is demoed it would normally fire too — but the unit's script has a
+# `boot=live` / /run/live/medium guard that exits immediately on the live
+# medium, so only the INSTALLED system's first boot actually runs the heavy
+# installs (Flatpak/LibreWolf/Zen/VPN/PWA).
+set -e
+
+echo "P: Enabling tilemx-post-install.service..."
+
+# Ensure the unit is present before enabling it.
+if [ -f /etc/systemd/system/tilemx-post-install.service ]; then
+    systemctl enable tilemx-post-install.service 2>/dev/null || true
+    echo "tilemx-post-install.service enabled."
+else
+    echo "Warning: tilemx-post-install.service not found; nothing to enable."
+fi

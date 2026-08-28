@@ -1,0 +1,7 @@
+---
+type:       "job"
+name:       "tilemx-hibernate"
+interface:  "process"
+chroot:     false
+command:    "/usr/sbin/tilemx-hibernate-setup"
+timeout:    300

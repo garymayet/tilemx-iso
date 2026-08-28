@@ -1,0 +1,7 @@
+---
+type:       "job"
+name:       "tilemx-lvm"
+interface:  "process"
+chroot:     false
+command:    "/usr/sbin/tilemx-lvm-setup"
+timeout:    600

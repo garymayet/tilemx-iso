@@ -10,6 +10,16 @@ export XDG_CURRENT_DESKTOP=sway
 export XDG_SESSION_DESKTOP=sway
 export XDG_SESSION_TYPE=wayland
 
+# Ensure the per-user runtime dir exists and is owned/mode-correct. pam_systemd
+# (libpam-systemd) normally does this during the PAM login; without it greetd's
+# initial_session autologin starts sway but there is no XDG_RUNTIME_DIR and sway
+# dies instantly (Debian bug #1129070). This fallback makes the live autologin
+# robust either way.
+: "${XDG_RUNTIME_DIR:=/run/user/$(id -u)}"
+mkdir -p "$XDG_RUNTIME_DIR" 2>/dev/null || true
+chmod 700 "$XDG_RUNTIME_DIR" 2>/dev/null || true
+export XDG_RUNTIME_DIR
+
 case "$(systemd-detect-virt 2>/dev/null)" in
     qemu)
         export WLR_RENDERER=pixman
@@ -43,6 +53,15 @@ if [ -d "${XDG_CONFIG_HOME:-$HOME/.config}/environment.d" ]; then
     set +o allexport
 fi
 
+# In a VM (QEMU/KVM) or with an Nvidia GPU, the compositor may not find a fully
+# supported GPU/output. `--unsupported-gpu` tells sway to proceed with software
+# rendering instead of refusing, which is what makes the desktop appear in QEMU.
+VM_OR_GPU=""
+case "$(systemd-detect-virt 2>/dev/null)" in
+    qemu|kvm|oracle|microsoft) VM_OR_GPU=1 ;;
+esac
+[ -d /sys/module/nvidia ] && VM_OR_GPU=1
+
 run_sway() {
     if command -v ssh-agent >/dev/null 2>&1; then
         exec systemd-cat -- /usr/bin/ssh-agent /usr/bin/sway "$@"
@@ -51,7 +70,7 @@ run_sway() {
     fi
 }
 
-if [ -d /sys/module/nvidia ] && [ ! -d /sys/module/amdgpu ] && [ ! -d /sys/module/i915 ]; then
+if [ -n "$VM_OR_GPU" ]; then
     run_sway --unsupported-gpu "$@"
 else
     run_sway "$@"

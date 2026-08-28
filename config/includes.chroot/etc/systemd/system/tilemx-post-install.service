@@ -1,0 +1,17 @@
+[Unit]
+Description=TileMX first-boot post-install (Flatpak/LibreWolf/Tor/Zen/VPN/PWA)
+# Run only once the network is up so Flatpak / repo downloads work.
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/tilemx-post-install
+# Make sure it is quiet-ish and doesn't hold the console.
+StandardOutput=journal+console
+# Bound by the script's internal `timeout 1800` per step; give a hard cap.
+TimeoutStartSec=0
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

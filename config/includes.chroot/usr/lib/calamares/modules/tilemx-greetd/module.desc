@@ -1,0 +1,7 @@
+---
+type:       "job"
+name:       "tilemx-greetd"
+interface:  "process"
+chroot:     false
+command:    "/usr/sbin/tilemx-greetd-setup"
+timeout:    180

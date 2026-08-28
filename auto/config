@@ -34,6 +34,9 @@ load_config() {
 configure_lb() {
     section_header "LIVE-BUILD CONFIGURATION"
 
+    # NOTE: keep the squashfs compression light. xz (the default) is brutal on
+    # CPU/RAM on a 4-core box and can push the build into OOM/thermal shutdown;
+    # zstd is much lighter and faster with near-xz size.
     lb config noauto \
         --architectures "$ARCH" \
         --mode debian \
@@ -42,7 +45,7 @@ configure_lb() {
         --archive-areas "main contrib non-free non-free-firmware" \
         --parent-archive-areas "main contrib non-free non-free-firmware" \
         --linux-packages linux-image linux-headers \
-        --bootappend-live "boot=live username=tilemx hostname=tilemx quiet splash" \
+        --bootappend-live "boot=live username=tilemx hostname=tilemx quiet splash console=ttyS0" \
         --mirror-bootstrap "$MIRROR_URL" \
         --parent-mirror-bootstrap "$MIRROR_URL" \
         --mirror-chroot-security "$MIRROR_SECURITY" \
@@ -55,6 +58,9 @@ configure_lb() {
         --checksums md5 \
         --uefi-secure-boot enable \
         --binary-images iso-hybrid \
+        --memtest none \
+        --chroot-squashfs-compression-type zstd \
+        --chroot-squashfs-compression-level 6 \
         --iso-application "$NAME" \
         --iso-volume "$NAME" \
         --firmware-binary true \
